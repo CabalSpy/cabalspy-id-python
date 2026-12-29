@@ -777,12 +777,17 @@ class PlatformUserInput(TypedDict, total=False):
     avatar_url: str | None
 
 
-class PlatformWallet(TypedDict):
+class _PlatformWalletExtra(TypedDict, total=False):
+    #: "payment", "platform" (reported by a trusted platform) or None.
+    verified_by: Literal["payment", "platform"] | None
+
+
+class PlatformWallet(_PlatformWalletExtra):
     address: str
     #: "solana" or "evm".
     family: str
     chains: list[Chain]
-    #: Payment-verified on at least one chain.
+    #: Verified on at least one chain; ``verified_by`` says how.
     verified: bool
     verified_chains: list[Chain]
     status: PlatformWalletStatus
@@ -1020,7 +1025,25 @@ class KolApplicationStatus(TypedDict):
     reviewed_at: str | None
 
 
-class PlatformKolStatus(TypedDict):
+class KolRules(TypedDict, total=False):
+    min_followers: int
+    min_account_age_days: int
+    min_volume_usd: float
+    auto: bool
+
+
+class _PlatformKolExtra(TypedDict, total=False):
+    #: Your badge: granted, pending, rejected, revoked, or None when never applied.
+    status: str | None
+    #: Listed as a KOL in CabalSpy; the source is known, auto or approved.
+    cabalspy_kol: bool
+    cabalspy_source: str | None
+    #: Your rules and CabalSpy's minimum.
+    rules: KolRules
+    cabalspy_rules: KolRules
+
+
+class PlatformKolStatus(_PlatformKolExtra):
     external_id: str
     badge: bool
     eligible: bool
@@ -1035,9 +1058,12 @@ class PlatformKolVolumeCheck(TypedDict):
     queued: bool
 
 
-class PlatformKolApply(TypedDict):
+class PlatformKolApply(TypedDict, total=False):
     external_id: str
-    application: Literal["pending"]
+    #: granted: your rules are automatic; pending: you review it.
+    application: Literal["granted", "pending"]
+    badge: bool
+    cabalspy_kol: bool
 
 
 class PlatformTradingWallet(TypedDict, total=False):
@@ -1149,10 +1175,136 @@ class CompetitionChange(TypedDict):
     note: str | None
 
 
+class CompetitionQualification(TypedDict, total=False):
+    """What a trader needs to receive a prize. Leave out what you do not need."""
+
+    min_volume_usd: float
+    min_tokens: int
+    #: Trades on this many different days (UTC).
+    min_trading_days: int
+    min_trades: int
+    #: Only trades of at least this size count for the fields above.
+    min_trade_usd: float
+
+
+class PrizeWinnersStep(TypedDict, total=False):
+    #: Up to this many traders. Left out on the last step.
+    up_to: int
+    places: int
+    percent: float
+
+
+class PrizeWinners(TypedDict, total=False):
+    """How many places win: ``places``, or ``percent`` with ``min`` / ``max``, or ``steps``."""
+
+    places: int
+    percent: float
+    min: int
+    max: int
+    steps: list[PrizeWinnersStep]
+
+
+#: A range of places. ``percent`` is the share of the pool for the whole range, ``amount`` a
+#: fixed amount for each place. ``to``: None is every remaining winner, left out a single place.
+PrizeSplit = TypedDict(
+    "PrizeSplit",
+    {"from": int, "to": int | None, "percent": float, "amount": float},
+    total=False,
+)
+
+
+class PrizePool(TypedDict, total=False):
+    """A prize pool. ``amount`` and ``split`` are required."""
+
+    amount: float
+    #: Any text up to 20 characters (default USD).
+    currency: str
+    winners: PrizeWinners
+    split: list[PrizeSplit]
+    #: The prize of a trader who misses the requirements goes to the next one, or is not paid.
+    unqualified: Literal["next", "forfeit"]
+    #: Fewer traders than places: keep the rest, or share it among the winners.
+    leftover: Literal["keep", "share"]
+    min_prize: float
+    decimals: int
+
+
+#: What the places of a range get: ``amount`` each, ``total`` together.
+PrizePlace = TypedDict("PrizePlace", {"from": int, "to": int, "amount": float, "total": float}, total=False)
+
+
+class PrizePreviewEntry(TypedDict):
+    traders: int
+    winners: int
+    total: float
+    places: list[PrizePlace]
+
+
+class PrizePreview(TypedDict):
+    #: The checked pool with every default filled in.
+    prize_pool: PrizePool
+    previews: list[PrizePreviewEntry]
+
+
+class Prize(TypedDict):
+    amount: float
+    currency: str
+
+
+class PrizePayout(Prize):
+    #: The place whose prize it is.
+    place: int
+
+
+class QualificationProgress(TypedDict):
+    value: float
+    required: float
+    met: bool
+
+
+class CompetitionPrizeStatus(TypedDict, total=False):
+    """The prize pool as things stand."""
+
+    amount: float
+    currency: str
+    traders: int
+    qualified: int
+    winning_places: int
+    winners: int
+    payout_total: float
+    places: list[PrizePlace]
+
+
+class CompetitionChainVolume(TypedDict):
+    blockchain: Chain
+    volume_usd: float
+    trades: int
+
+
+#: A sign of linked accounts or wash trading. A hint: it never changes the ranking.
+CompetitionFlag = TypedDict(
+    "CompetitionFlag",
+    {
+        # shared_wallet, direct_transfer, shared_funding, same_trades, round_trips, below_market_buy
+        "type": str,
+        # external_ids of the other participants
+        "with": list[str],
+        "address": str,
+        "count": int,
+        "usd": float,
+        "tokens": int,
+        "volume_share": float,
+    },
+    total=False,
+)
+
+
 class _CompetitionKindFields(TypedDict, total=False):
     #: Trading competitions only.
     min_trades: int
     min_volume_usd: float
+    #: What a trader needs to receive a prize, or None.
+    qualification: CompetitionQualification | None
     #: Callout competitions only: callouts needed to be ranked, and the multiple that counts as a hit.
     min_callouts: int
     hit_x: float
@@ -1161,7 +1313,7 @@ class _CompetitionKindFields(TypedDict, total=False):
 class Competition(_CompetitionKindFields):
     """A competition as listed (GET /v1/competitions).
 
-    Trading competitions carry ``min_trades`` and ``min_volume_usd``; callout
+    Trading competitions carry ``min_trades``, ``min_volume_usd`` and ``qualification``; callout
     competitions (``kind`` = callouts) ``min_callouts`` and ``hit_x``.
     """
 
@@ -1169,9 +1321,10 @@ class Competition(_CompetitionKindFields):
     name: str
     description: str | None
     kind: CompetitionKind
-    #: "all" (every chain) only for callout competitions.
-    chain: CompetitionChain
+    #: "multi" for several chains (see ``chains``), "all" for every chain.
+    chain: CompetitionChain | Literal["multi"]
     chain_name: str
+    chains: list[Chain]
     metric: CompetitionMetric
     wallet_trust: WalletTrust
     enrollment: CompetitionEnrollment
@@ -1185,6 +1338,7 @@ class Competition(_CompetitionKindFields):
     max_participants: int | None
     participants: int
     late_join: bool
+    prize_pool: PrizePool | None
     prizes: Any
     rules_version: int
     standings_updated_at: str | None
@@ -1228,10 +1382,20 @@ class CompetitionStanding(TypedDict, total=False):
     csid_id: str
     #: The value of the competition's metric.
     score: float
-    pnl: float
+    #: Whether the trader meets the requirements for a prize.
+    qualified: bool
+    #: Progress per requirement (volume_usd, tokens, trading_days, trades). Only with requirements.
+    qualification: dict[str, QualificationProgress]
+    #: With a prize pool: the prize of the trader's place, and what they get as things stand.
+    prize: Prize | None
+    payout: PrizePayout | None
+    #: ``pnl`` and ``volume`` are None over several chains.
+    pnl: float | None
     pnl_usd: float
-    volume: float
+    volume: float | None
     volume_usd: float
+    #: Only over several chains.
+    by_chain: list[CompetitionChainVolume]
     trades: int
     buys: int
     sells: int
@@ -1240,6 +1404,9 @@ class CompetitionStanding(TypedDict, total=False):
     win_rate: float
     tokens: int
     wallets: int
+    flags: list[CompetitionFlag]
+    excluded: bool
+    excluded_reason: str | None
     # callout competitions
     callouts: int
     avg_peak_x: float | None
@@ -1260,7 +1427,18 @@ class CompetitionStandings(TypedDict):
     updated_at: str | None
     #: True once the competition ended: these are the results.
     final: bool
+    prize_pool: CompetitionPrizeStatus | None
     standings: list[CompetitionStanding]
+
+
+class CompetitionExclusion(TypedDict, total=False):
+    """Answer of exclude and include."""
+
+    competition_id: str
+    external_id: str
+    excluded: bool
+    #: False when nothing changed.
+    changed: bool
 
 
 class CompetitionMembership(TypedDict, total=False):

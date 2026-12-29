@@ -411,7 +411,7 @@ def test_callout_competition_create_and_update() -> None:
 
 def test_callout_competition_validation() -> None:
     csid, rec = make()
-    # trading (the default kind): no chain "all", no callout metrics or minimums
+    # trading (the default kind): pnl needs one chain, no callout metrics or minimums
     with pytest.raises(BadRequestError) as e:
         csid.create_competition(name="x", chain="all", metric="pnl", duration_hours=1)
     assert e.value.parameter == "chain"

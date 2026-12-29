@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from typing import Literal
 
-SDK_VERSION = "0.10.0"
+SDK_VERSION = "0.11.0"
 USER_AGENT = f"cabalspy-id-python/{SDK_VERSION}"
 
 DEFAULT_BASE_URL = "https://api-id.cabalspy.xyz/v1"
 DEFAULT_STREAM_URL = "wss://api-id.cabalspy.xyz/v1/stream"
 DEFAULT_ISSUER = "https://id.cabalspy.xyz"
 
-Chain = Literal["solana", "bnb", "base", "eth", "rh"]
+Chain = Literal["solana", "bnb", "base", "eth", "rh", "elysium"]
 Period = Literal["6h", "1d", "7d", "30d"]
 LeaderboardSort = Literal["volume", "pnl", "pnl_usd", "win_rate", "trades"]
-Currency = Literal["SOL", "BNB", "ETH"]
+Currency = Literal["SOL", "BNB", "ETH", "HYPE"]
 Scope = Literal["instance", "global"]
 #: ``thesis``: post theses and replies, react and report in the user's name.
 OidcScope = Literal["openid", "profile", "wallets", "onchain", "thesis", "offline_access"]
@@ -26,8 +26,8 @@ ThesisReportReason = Literal["spam", "scam", "abuse", "impersonation", "other"]
 StreamTopic = Literal["trades", "theses"]
 ThesisScope = Literal["global", "instance"]
 
-#: solana, bnb (BNB Chain), base, eth (Ethereum), rh (Robinhood Chain)
-CHAINS: tuple[Chain, ...] = ("solana", "bnb", "base", "eth", "rh")
+#: solana, bnb (BNB Chain), base, eth (Ethereum), rh (Robinhood Chain), elysium
+CHAINS: tuple[Chain, ...] = ("solana", "bnb", "base", "eth", "rh", "elysium")
 PERIODS: tuple[Period, ...] = ("6h", "1d", "7d", "30d")
 LEADERBOARD_SORTS: tuple[LeaderboardSort, ...] = ("volume", "pnl", "pnl_usd", "win_rate", "trades")
 SCOPES: tuple[Scope, ...] = ("instance", "global")
@@ -38,6 +38,7 @@ CURRENCY_BY_CHAIN: dict[Chain, Currency] = {
     "base": "ETH",
     "eth": "ETH",
     "rh": "ETH",
+    "elysium": "HYPE",
 }
 
 #: Webhook events about platform users (white-label). ``data.sub`` is the user's csid_id.
@@ -79,6 +80,7 @@ WEBHOOK_EVENTS: tuple[str, ...] = (
     "wallet.removed",
     "profile.updated",
     "kol.granted",
+    "kol.rejected",
     "consent.revoked",
     "thesis.created",
     "thesis.reply",
@@ -171,8 +173,14 @@ CALLOUT_COMPETITION_METRICS: tuple[CalloutCompetitionMetric, ...] = (
 #: trading: ranked on trades (default); callouts: ranked on callouts (needs the callouts extra).
 CompetitionKind = Literal["trading", "callouts"]
 COMPETITION_KINDS: tuple[CompetitionKind, ...] = ("trading", "callouts")
-#: A competition's chain; "all" (every chain) only for callout competitions.
-CompetitionChain = Literal["solana", "bnb", "base", "eth", "rh", "all"]
+#: Metrics in a chain's native currency: they need a competition on one chain.
+SINGLE_CHAIN_COMPETITION_METRICS: tuple[TradingCompetitionMetric, ...] = ("pnl", "volume")
+#: A competition's chain; "all" is every chain.
+CompetitionChain = Literal["solana", "bnb", "base", "eth", "rh", "elysium", "all"]
+#: Standings filter. winners: who gets a prize as things stand; qualified: ranked traders
+#: who meet the requirements.
+CompetitionStandingsOnly = Literal["winners", "qualified"]
+COMPETITION_STANDINGS_ONLY: tuple[CompetitionStandingsOnly, ...] = ("winners", "qualified")
 #: waiting: the start time passed, but fewer than min_participants joined.
 CompetitionStatus = Literal["scheduled", "waiting", "running", "ended", "cancelled"]
 COMPETITION_STATUSES: tuple[CompetitionStatus, ...] = ("scheduled", "waiting", "running", "ended", "cancelled")
