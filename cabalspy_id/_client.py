@@ -31,6 +31,7 @@ from ._constants import (
     COMPETITION_ENROLLMENTS,
     COMPETITION_KINDS,
     COMPETITION_METRICS,
+    COMPETITION_STANDINGS_ONLY,
     COMPETITION_STATUSES,
     COPY_INSTRUCTION_STATUSES,
     COPY_MODES,
@@ -49,6 +50,7 @@ from ._constants import (
     PLATFORM_IMPORT_MAX,
     PLATFORM_MAX_WALLETS_PER_REQUEST,
     SCOPES,
+    SINGLE_CHAIN_COMPETITION_METRICS,
     THESIS_EMOJIS,
     THESIS_REPORT_REASONS,
     THESIS_SCOPES,
@@ -63,6 +65,7 @@ from ._constants import (
     CompetitionEnrollment,
     CompetitionKind,
     CompetitionMetric,
+    CompetitionStandingsOnly,
     CompetitionStatus,
     CopyInstructionStatus,
     CopyMode,
@@ -94,7 +97,13 @@ from ._errors import (
     error_from_status,
     is_retryable,
 )
-from ._types import PlatformBulkImportResult, PlatformUserInput, PlatformWalletInput
+from ._types import (
+    CompetitionQualification,
+    PlatformBulkImportResult,
+    PlatformUserInput,
+    PlatformWalletInput,
+    PrizePool,
+)
 
 if TYPE_CHECKING:
     from ._callouts_stream import CalloutsStream
@@ -281,24 +290,23 @@ def _platform_leaderboard_query(
     return {"blockchain": blockchain, "period": period, "sort": sort, "trust": trust, "limit": limit, "cursor": cursor}
 
 
-_TRADING_ONLY = ("min_trades", "min_volume_usd")
+_TRADING_ONLY = ("min_trades", "min_volume_usd", "chains", "qualification")
 _CALLOUTS_ONLY = ("min_callouts", "hit_x")
 
 
 def _competition_fields(*, creating: bool, **fields: Any) -> dict[str, Any]:
     """Validated competition fields. On create the kind is known (default trading) and
-    decides the chains, metrics and minimums; on update the server knows the kind."""
+    decides the metrics and minimums; on update the server knows the kind."""
     out = _given(**fields)
     _one_of(out.get("kind"), COMPETITION_KINDS, "kind")
     kind = (out.get("kind") or "trading") if creating else None
-    chains: tuple[str, ...] = (*CHAINS, "all") if kind in ("callouts", None) else CHAINS
     if kind == "callouts":
         metrics: tuple[str, ...] = CALLOUT_COMPETITION_METRICS
     elif kind == "trading":
         metrics = COMPETITION_METRICS
     else:
         metrics = (*COMPETITION_METRICS, *CALLOUT_COMPETITION_METRICS)
-    _one_of(out.get("chain"), chains, "chain")
+    _one_of(out.get("chain"), (*CHAINS, "all"), "chain")
     _one_of(out.get("metric"), metrics, "metric")
     _one_of(out.get("wallet_trust"), WALLET_TRUST, "wallet_trust")
     _one_of(out.get("enrollment"), COMPETITION_ENROLLMENTS, "enrollment")
@@ -308,11 +316,34 @@ def _competition_fields(*, creating: bool, **fields: Any) -> dict[str, Any]:
             raise BadRequestError(
                 f"{name} does not apply to {kind} competitions.", code="invalid_parameter", parameter=name
             )
+    if "chains" in out:
+        out["chains"] = _competition_chains(out["chains"])
+        if "chain" in out:
+            raise BadRequestError("Pass chain or chains, not both.", code="invalid_parameter", parameter="chains")
+    if out.get("metric") in SINGLE_CHAIN_COMPETITION_METRICS:
+        several = "chain" if out.get("chain") == "all" else "chains" if len(out.get("chains", ())) > 1 else None
+        if several:
+            raise BadRequestError(
+                f"{out['metric']} needs a competition on one chain. Use {out['metric']}_usd over several chains.",
+                code="invalid_parameter",
+                parameter=several,
+            )
     if "hit_x" in out:
         _hit_x(out["hit_x"])
     if isinstance(out.get("starts_at"), datetime):
         out["starts_at"] = out["starts_at"].isoformat()
     return out
+
+
+def _competition_chains(value: Any) -> list[Any]:
+    if isinstance(value, str) or not value:
+        raise BadRequestError(
+            'chains must be a list of chains: chains=["solana", "bnb"].', code="invalid_parameter", parameter="chains"
+        )
+    chains = list(value)
+    for chain in chains:
+        _one_of(chain, CHAINS, "chains")
+    return chains
 
 
 def _hit_x(value: Any) -> None:
@@ -1275,7 +1306,8 @@ class _Endpoints:
         self,
         *,
         name: str,
-        chain: CompetitionChain,
+        chain: CompetitionChain | _NotGiven = NOT_GIVEN,
+        chains: Sequence[Chain] | _NotGiven = NOT_GIVEN,
         metric: CompetitionMetric,
         duration_hours: float,
         kind: CompetitionKind | _NotGiven = NOT_GIVEN,
@@ -1289,6 +1321,8 @@ class _Endpoints:
         wallet_trust: WalletTrust | _NotGiven = NOT_GIVEN,
         enrollment: CompetitionEnrollment | _NotGiven = NOT_GIVEN,
         late_join: bool | _NotGiven = NOT_GIVEN,
+        qualification: CompetitionQualification | dict[str, Any] | _NotGiven | None = NOT_GIVEN,
+        prize_pool: PrizePool | dict[str, Any] | _NotGiven | None = NOT_GIVEN,
         prizes: Any = NOT_GIVEN,
         description: str | _NotGiven | None = NOT_GIVEN,
     ) -> Any:
@@ -1296,6 +1330,15 @@ class _Endpoints:
 
         It starts at ``starts_at`` (or at once) once ``min_participants`` joined, then runs
         ``duration_hours`` (1-8760). ``enrollment="all_users"`` enters every platform user.
+
+        Pass ``chain`` (one chain, or "all") or, for trading, ``chains`` (a list whose trades
+        are added up). The metrics ``pnl`` and ``volume`` need one chain.
+
+        ``qualification`` (trading only) is what a trader needs to receive a prize:
+        ``min_volume_usd``, ``min_tokens``, ``min_trading_days``, ``min_trades`` and
+        ``min_trade_usd``. ``prize_pool`` is the pool and its split; the standings then carry
+        each trader's prize. Check one with ``preview_competition_prizes``. CabalSpy ID
+        computes prizes, it does not pay them out. ``prizes`` is free-form JSON for display.
 
         ``kind="trading"`` (default): ranked on trades; traders below ``min_trades`` /
         ``min_volume_usd`` are listed but not ranked. ``kind="callouts"`` (needs the
@@ -1306,7 +1349,7 @@ class _Endpoints:
         Returns :class:`~cabalspy_id.CompetitionDetail`.
         """
         _required(name, "name")
-        _required(chain, "chain")
+        _required(chain or chains or None, "chain")
         _required(metric, "metric")
         _required(duration_hours, "duration_hours")
         body = _competition_fields(
@@ -1314,6 +1357,7 @@ class _Endpoints:
             name=name,
             kind=kind,
             chain=chain,
+            chains=chains,
             metric=metric,
             duration_hours=duration_hours,
             starts_at=starts_at,
@@ -1326,6 +1370,8 @@ class _Endpoints:
             wallet_trust=wallet_trust,
             enrollment=enrollment,
             late_join=late_join,
+            qualification=qualification,
+            prize_pool=prize_pool,
             prizes=prizes,
             description=description,
         )
@@ -1356,6 +1402,7 @@ class _Endpoints:
         note: str | None = None,
         name: str | _NotGiven = NOT_GIVEN,
         chain: CompetitionChain | _NotGiven = NOT_GIVEN,
+        chains: Sequence[Chain] | _NotGiven = NOT_GIVEN,
         metric: CompetitionMetric | _NotGiven = NOT_GIVEN,
         duration_hours: float | _NotGiven = NOT_GIVEN,
         starts_at: str | datetime | _NotGiven | None = NOT_GIVEN,
@@ -1368,6 +1415,8 @@ class _Endpoints:
         wallet_trust: WalletTrust | _NotGiven = NOT_GIVEN,
         enrollment: CompetitionEnrollment | _NotGiven = NOT_GIVEN,
         late_join: bool | _NotGiven = NOT_GIVEN,
+        qualification: CompetitionQualification | dict[str, Any] | _NotGiven | None = NOT_GIVEN,
+        prize_pool: PrizePool | dict[str, Any] | _NotGiven | None = NOT_GIVEN,
         prizes: Any = NOT_GIVEN,
         description: str | _NotGiven | None = NOT_GIVEN,
     ) -> Any:
@@ -1375,7 +1424,8 @@ class _Endpoints:
 
         Every change is recorded (``changes``, ``rules_version``) and sent as the webhook
         ``competition.updated``; ``note`` (max 500 characters) explains it. Pass ``None`` to
-        clear ``starts_at``, ``max_participants``, ``prizes`` or ``description``.
+        clear ``starts_at``, ``max_participants``, ``qualification``, ``prize_pool``, ``prizes``
+        or ``description``. ``qualification`` and ``prize_pool`` are replaced as a whole.
         ``min_callouts`` / ``hit_x`` apply to callout competitions, ``min_trades`` /
         ``min_volume_usd`` to trading ones; the kind itself cannot change.
         Returns :class:`~cabalspy_id.CompetitionDetail`.
@@ -1385,6 +1435,7 @@ class _Endpoints:
             creating=False,
             name=name,
             chain=chain,
+            chains=chains,
             metric=metric,
             duration_hours=duration_hours,
             starts_at=starts_at,
@@ -1397,6 +1448,8 @@ class _Endpoints:
             wallet_trust=wallet_trust,
             enrollment=enrollment,
             late_join=late_join,
+            qualification=qualification,
+            prize_pool=prize_pool,
             prizes=prizes,
             description=description,
         )
@@ -1428,22 +1481,77 @@ class _Endpoints:
         _required(id, "id")
         return self._post("/competitions/leave", {"id": id, **_who(external_id, csid_id)})
 
-    def competition_participants(self, id: str, *, limit: int | None = None, offset: int | None = None) -> Any:
+    def exclude_competition_participant(
+        self, id: str, external_id: str | None = None, *, csid_id: str | None = None, reason: str | None = None
+    ) -> Any:
+        """POST /v1/competitions/exclude — takes a participant out of the ranking, while the
+        competition runs or after it ended. They stay listed (``excluded``, with your
+        ``reason``, max 500 characters), and everybody below moves up at once.
+
+        Returns :class:`~cabalspy_id.CompetitionExclusion` (``changed`` False if they already were).
+        """
+        _required(id, "id")
+        body = {"id": id, **_who(external_id, csid_id)}
+        if reason is not None:
+            body["reason"] = reason
+        return self._post("/competitions/exclude", body)
+
+    def include_competition_participant(
+        self, id: str, external_id: str | None = None, *, csid_id: str | None = None
+    ) -> Any:
+        """POST /v1/competitions/include — puts an excluded participant back.
+
+        Returns :class:`~cabalspy_id.CompetitionExclusion`.
+        """
+        _required(id, "id")
+        return self._post("/competitions/include", {"id": id, **_who(external_id, csid_id)})
+
+    def preview_competition_prizes(
+        self, prize_pool: PrizePool | dict[str, Any], *, traders: Sequence[int] | None = None
+    ) -> Any:
+        """POST /v1/competitions/prizes/preview — checks a prize pool without creating anything
+        and shows what each place gets for up to 10 numbers of ``traders`` (default 100,
+        1000 and 5000).
+
+        Returns :class:`~cabalspy_id.PrizePreview`.
+        """
+        _required(prize_pool, "prize_pool")
+        body: dict[str, Any] = {"prize_pool": prize_pool}
+        if traders is not None:
+            body["traders"] = list(traders)
+        return self._post("/competitions/prizes/preview", body)
+
+    def competition_participants(
+        self, id: str, *, limit: int | None = None, offset: int | None = None, cursor: str | None = None
+    ) -> Any:
         """GET /v1/competitions/participants — in join order (``limit`` 1-1000, default 100).
 
         Returns a list of :class:`~cabalspy_id.CompetitionParticipant`.
         """
         _required(id, "id")
-        return self._get("/competitions/participants", {"id": id, "limit": limit, "offset": offset})
+        return self._get("/competitions/participants", {"id": id, "limit": limit, "offset": offset, "cursor": cursor})
 
-    def competition_standings(self, id: str, *, limit: int | None = None, offset: int | None = None) -> Any:
+    def competition_standings(
+        self,
+        id: str,
+        *,
+        only: CompetitionStandingsOnly | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
         """GET /v1/competitions/standings — ranked traders first, then the unranked (below the
         minimums). Updated every 5 minutes; ``final`` once the competition ended.
 
+        ``only="winners"``: who gets a prize as things stand, by place.
+        ``only="qualified"``: ranked traders who meet the requirements.
         Returns :class:`~cabalspy_id.CompetitionStandings`.
         """
         _required(id, "id")
-        return self._get("/competitions/standings", {"id": id, "limit": limit, "offset": offset})
+        _one_of(only, COMPETITION_STANDINGS_ONLY, "only")
+        return self._get(
+            "/competitions/standings", {"id": id, "only": only, "limit": limit, "offset": offset, "cursor": cursor}
+        )
 
     # ── callouts (an extra, switched on per instance on request) ─────────
     # A user calls a token; its price and market cap are stamped and tracked: every
@@ -2279,10 +2387,16 @@ class CabalSpyID(_BaseClient):
         _required(id, "id")
         yield from self.offset_items("/competitions/participants", {"id": id, "limit": limit})
 
-    def iter_competition_standings(self, id: str, *, limit: int | None = None) -> Iterator[dict[str, Any]]:
-        """Every trader of a competition's standings: ranked first, then the unranked."""
+    def iter_competition_standings(
+        self, id: str, *, only: CompetitionStandingsOnly | None = None, limit: int | None = None
+    ) -> Iterator[dict[str, Any]]:
+        """Every trader of a competition's standings: ranked first, then the unranked.
+        ``only``: just the ``winners`` or the ``qualified`` traders."""
         _required(id, "id")
-        yield from self.offset_items("/competitions/standings", {"id": id, "limit": limit}, key="standings")
+        _one_of(only, COMPETITION_STANDINGS_ONLY, "only")
+        yield from self.offset_items(
+            "/competitions/standings", {"id": id, "only": only, "limit": limit}, key="standings"
+        )
 
     # ── callouts ─────────────────────────────────────────────────────────
 
@@ -2596,10 +2710,16 @@ class AsyncCabalSpyID(_BaseClient):
         async for item in self.offset_items("/competitions/participants", {"id": id, "limit": limit}):
             yield item
 
-    async def iter_competition_standings(self, id: str, *, limit: int | None = None) -> AsyncIterator[dict[str, Any]]:
-        """Every trader of a competition's standings: ranked first, then the unranked."""
+    async def iter_competition_standings(
+        self, id: str, *, only: CompetitionStandingsOnly | None = None, limit: int | None = None
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Every trader of a competition's standings: ranked first, then the unranked.
+        ``only``: just the ``winners`` or the ``qualified`` traders."""
         _required(id, "id")
-        async for item in self.offset_items("/competitions/standings", {"id": id, "limit": limit}, key="standings"):
+        _one_of(only, COMPETITION_STANDINGS_ONLY, "only")
+        async for item in self.offset_items(
+            "/competitions/standings", {"id": id, "only": only, "limit": limit}, key="standings"
+        ):
             yield item
 
     # ── callouts ─────────────────────────────────────────────────────────

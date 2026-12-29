@@ -4,6 +4,34 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-29
+
+Elysium, and competitions over several chains with requirements and prize pools.
+
+### Added
+
+- Chain `elysium` everywhere, with the currency `HYPE`.
+- Trading competitions over several chains (`chains=[...]`) or all of them (`chain="all"`).
+- `qualification` and `prize_pool` on `create_competition` and `update_competition`.
+- `exclude_competition_participant()`, `include_competition_participant()` and
+  `preview_competition_prizes()`.
+- `only="winners"` and `only="qualified"` on `competition_standings()` and
+  `iter_competition_standings()`; `cursor` on standings and participants.
+- Types for prizes, requirements, flags, exclusions and volume per chain; `verified_by` on
+  platform wallets; `status`, `cabalspy_kol`, `cabalspy_source`, `rules` and `cabalspy_rules`
+  on the KOL status.
+- Webhook event `kol.rejected` in `WEBHOOK_EVENTS`.
+
+### Changed
+
+- `create_competition()`: `chain` is optional now, since `chains` can replace it. One of them
+  is still required.
+- Types: `pnl` and `volume` of a standings entry can be None (over several chains).
+
+### Fixed
+
+- `chain="all"` was refused for trading competitions.
+
 ## [0.10.0] - 2026-11-08
 
 One person, one CabalSpy ID. A platform may create an account for its user, but the person

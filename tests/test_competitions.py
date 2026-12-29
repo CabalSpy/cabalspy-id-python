@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 import pytest
 
 from cabalspy_id import (
+    CHAINS,
     COMPETITION_WEBHOOK_EVENTS,
+    CURRENCY_BY_CHAIN,
+    WEBHOOK_EVENTS,
     AsyncCabalSpyID,
     BadRequestError,
     ConflictError,
+    NotFoundError,
 )
 
 from .conftest import Recorder, api_error, ok
@@ -178,3 +183,124 @@ async def test_async_competitions() -> None:
         assert [c["id"] async for c in csid.iter_competitions()] == ["c1"]
         assert [p["csid_id"] async for p in csid.iter_competition_participants("c1")] == ["a"]
     assert call(rec.requests[0]) == ("POST", "/v1/competitions/join", {"id": "c1", "external_id": "u1"})
+
+
+POOL = {"amount": 1000, "currency": "USDC", "split": [{"from": 1, "to": None, "percent": 100}]}
+ONE_CHAIN = {"name": "x", "metric": "trades", "duration_hours": 1}
+
+
+def test_elysium_and_kol_rejected() -> None:
+    assert CHAINS[-1] == "elysium" and CURRENCY_BY_CHAIN["elysium"] == "HYPE"
+    assert set(CHAINS) == set(CURRENCY_BY_CHAIN)
+    assert "kol.rejected" in WEBHOOK_EVENTS
+    csid, rec = make()
+    csid.holdings(blockchain="elysium", address="0xabc")
+    csid.create_competition(**ONE_CHAIN, chain="elysium")
+    assert query(rec.requests[0])["blockchain"] == "elysium"
+    assert call(rec.requests[1])[2]["chain"] == "elysium"
+
+
+def _new_competition_calls(csid: Any) -> list[Any]:
+    return [
+        csid.create_competition(
+            name="Cup",
+            chains=("solana", "bnb"),
+            metric="pnl_usd",
+            duration_hours=24,
+            qualification={"min_volume_usd": 100, "min_trading_days": 2},
+            prize_pool=POOL,
+        ),
+        csid.create_competition(name="All", chain="all", metric="volume_usd", duration_hours=1),
+        csid.update_competition("c1", chains=["base"], metric="pnl", qualification=None, prize_pool=None),
+        csid.exclude_competition_participant("c1", "u1", reason="same person"),
+        csid.exclude_competition_participant("c1", csid_id="4b7c"),
+        csid.include_competition_participant("c1", "u1"),
+        csid.preview_competition_prizes(POOL),
+        csid.preview_competition_prizes(POOL, traders=(10, 50)),
+        csid.competition_standings("c1", only="winners", cursor="n2"),
+        csid.competition_participants("c1", cursor="n2"),
+    ]
+
+
+NEW_COMPETITION_REQUESTS = [
+    (
+        "POST",
+        "/v1/competitions",
+        {
+            "name": "Cup",
+            "chains": ["solana", "bnb"],
+            "metric": "pnl_usd",
+            "duration_hours": 24,
+            "qualification": {"min_volume_usd": 100, "min_trading_days": 2},
+            "prize_pool": POOL,
+        },
+    ),
+    ("POST", "/v1/competitions", {"name": "All", "chain": "all", "metric": "volume_usd", "duration_hours": 1}),
+    (
+        "POST",
+        "/v1/competitions/update",
+        {"id": "c1", "chains": ["base"], "metric": "pnl", "qualification": None, "prize_pool": None},
+    ),
+    ("POST", "/v1/competitions/exclude", {"id": "c1", "external_id": "u1", "reason": "same person"}),
+    ("POST", "/v1/competitions/exclude", {"id": "c1", "csid_id": "4b7c"}),
+    ("POST", "/v1/competitions/include", {"id": "c1", "external_id": "u1"}),
+    ("POST", "/v1/competitions/prizes/preview", {"prize_pool": POOL}),
+    ("POST", "/v1/competitions/prizes/preview", {"prize_pool": POOL, "traders": [10, 50]}),
+    ("GET", "/v1/competitions/standings", {"id": "c1", "only": "winners", "cursor": "n2"}),
+    ("GET", "/v1/competitions/participants", {"id": "c1", "cursor": "n2"}),
+]
+
+
+def test_chains_prizes_and_exclusions() -> None:
+    csid, rec = make()
+    _new_competition_calls(csid)
+    assert [call(r) for r in rec.requests] == NEW_COMPETITION_REQUESTS
+
+
+async def test_async_chains_prizes_and_exclusions() -> None:
+    rec = Recorder(lambda r: ok({}))
+    async with AsyncCabalSpyID(KEY, http_client=rec.async_client(), max_retries=0) as csid:
+        for pending in _new_competition_calls(csid):
+            await pending
+    assert [call(r) for r in rec.requests] == NEW_COMPETITION_REQUESTS
+
+
+@pytest.mark.parametrize(
+    ("fields", "parameter"),
+    [
+        ({}, "chain"),
+        ({"chain": "solana", "chains": ["bnb"]}, "chains"),
+        ({"chains": "solana"}, "chains"),
+        ({"chains": []}, "chain"),
+        ({"chains": ["solana", "tron"]}, "chains"),
+        ({"chains": ["solana", "bnb"], "metric": "pnl"}, "chains"),
+        ({"chain": "all", "metric": "volume"}, "chain"),
+        ({"kind": "callouts", "metric": "callouts", "chains": ["solana"]}, "chains"),
+        (
+            {"kind": "callouts", "metric": "callouts", "chain": "all", "qualification": {"min_trades": 1}},
+            "qualification",
+        ),
+    ],
+)
+def test_chains_validation(fields: dict[str, Any], parameter: str) -> None:
+    csid, rec = make()
+    with pytest.raises(BadRequestError) as e:
+        csid.create_competition(**{**ONE_CHAIN, **fields})
+    assert e.value.parameter == parameter
+    assert rec.requests == []
+
+
+def test_standings_only_and_exclusion_errors() -> None:
+    csid, rec = make(lambda r: ok({"standings": [{"rank": 1}]}, pagination={"limit": 100, "total": 1}))
+    assert list(csid.iter_competition_standings("c1", only="qualified")) == [{"rank": 1}]
+    assert query(rec.requests[0]) == {"id": "c1", "only": "qualified"}
+    with pytest.raises(BadRequestError):
+        csid.competition_standings("c1", only="losers")  # type: ignore[arg-type]
+    with pytest.raises(BadRequestError):
+        csid.exclude_competition_participant("c1")
+    csid, _ = make(lambda r: api_error(404, "not_a_participant"))
+    with pytest.raises(NotFoundError):
+        csid.exclude_competition_participant("c1", "u1")
+    csid, _ = make(lambda r: api_error(409, "participant_excluded"))
+    with pytest.raises(ConflictError):
+        csid.join_competition("c1", "u1")

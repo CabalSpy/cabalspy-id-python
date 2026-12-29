@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/cabalspy-id.svg)](https://pypi.org/project/cabalspy-id/) [![ci](https://github.com/CabalSpy/cabalspy-id-python/actions/workflows/ci.yml/badge.svg)](https://github.com/CabalSpy/cabalspy-id-python/actions/workflows/ci.yml) [![Python](https://img.shields.io/pypi/pyversions/cabalspy-id.svg)](https://pypi.org/project/cabalspy-id/) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Official Python SDK (sync and async) for [CabalSpy ID](https://id.cabalspy.xyz). **CabalSpy ID is the SocialFi API for crypto apps**: one SocialFi integration gives your platform login with X, wallets verified by a tiny on-chain payment (no wallet connect, no signatures), reviewed KOL badges, live trades and PnL of your users and a drop-in SocialFi widget for token theses — on **Solana, BNB Chain, Base, Ethereum and Robinhood Chain**.
+Official Python SDK (sync and async) for [CabalSpy ID](https://id.cabalspy.xyz). **CabalSpy ID is the SocialFi API for crypto apps**: one SocialFi integration gives your platform login with X, wallets verified by a tiny on-chain payment (no wallet connect, no signatures), reviewed KOL badges, live trades and PnL of your users and a drop-in SocialFi widget for token theses — on **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium**.
 
 Your platform adds "Login with CabalSpy ID" and receives the user's X profile, verified wallets, KOL badge and full trading stats — PnL, win rate, trades, holdings — for copy trading, leaderboards and social features.
 
@@ -37,7 +37,7 @@ Everything for developers — instance (client_id), client secrets, redirect URI
 - **Token theses** — holders-only opinions on a token with the author's real position, as a SocialFi widget or your own UI
 - **Trader profiles** — X profile, verified wallets, holdings, PnL calendar
 - **KOL badges** — reviewed badges for influential traders, shown wherever they sign in
-- **White-label** — keep your own login, import your users and their wallets, run trading competitions
+- **White-label** — keep your own login, import your users and their wallets, run trading competitions with requirements and prize pools
 - **Callouts** (on request) — your users call tokens; every call is stamped and tracked, with a score, a callers leaderboard and callout competitions
 
 ## Packages
@@ -193,7 +193,7 @@ The API key is the **same key as the CabalSpy API**, with the per-key toggle "Ca
 | `leaderboard(blockchain=, period=, sort=, limit=, cursor=, scope=)` | `GET /v1/wallets/leaderboard` |
 | `latest_transactions(blockchain=, limit=)` | `GET /v1/transactions/latest` |
 
-Chains: `solana`, `bnb`, `base`, `eth`, `rh`. Periods: `6h`, `1d`, `7d`, `30d`. Leaderboard sorts: `volume`, `pnl`, `pnl_usd`, `win_rate`, `trades`. Responses are plain dicts typed with `TypedDict`s (`Profile`, `TrackerResponse`, `LeaderboardResponse`, …).
+Chains: `solana`, `bnb`, `base`, `eth`, `rh` (Robinhood Chain), `elysium` (amounts in HYPE). Periods: `6h`, `1d`, `7d`, `30d`. Leaderboard sorts: `volume`, `pnl`, `pnl_usd`, `win_rate`, `trades`. Responses are plain dicts typed with `TypedDict`s (`Profile`, `TrackerResponse`, `LeaderboardResponse`, …).
 
 If your account has several CabalSpy ID instances, pass `instance="csid_..."` (the client_id).
 
@@ -235,8 +235,8 @@ except RateLimitError as err:
 | `AuthenticationError` | 401 | `missing_api_key` |
 | `PermissionError` | 403 | `invalid_api_key`, `product_not_enabled`, `no_instance`, `scope_not_allowed`, `claim_disabled`, `feature_not_enabled`, `kol_only`, `not_a_holder`, `invalid_account`, `posting_paused`, `consent_required`, `sandbox_user`, `trading_private` |
 | `PlanUserLimitError` | 403 | `plan_user_limit` |
-| `NotFoundError` | 404 | `profile_not_found`, `wallet_not_found`, `instance_not_found`, `platform_user_not_found`, `verification_not_found`, `competition_not_found`, `callout_not_found`, `trader_not_found`, `not_in_trade_feed`, `not_found` |
-| `ConflictError` | 409 | `self_managed`, `already_linked`, `last_wallet`, `too_many_wallets`, `wallet_already_verified`, `kol_badge`, `x_required`, `kol_not_eligible`, `competition_limit`, `competition_closed`, `competition_full`, `late_join_closed`, `already_called`, `copy_managed_elsewhere`, `already_reported`, `trade_feed_full` |
+| `NotFoundError` | 404 | `profile_not_found`, `wallet_not_found`, `instance_not_found`, `platform_user_not_found`, `verification_not_found`, `competition_not_found`, `not_a_participant`, `callout_not_found`, `trader_not_found`, `not_in_trade_feed`, `not_found` |
+| `ConflictError` | 409 | `self_managed`, `already_linked`, `last_wallet`, `too_many_wallets`, `wallet_already_verified`, `kol_badge`, `x_required`, `kol_not_eligible`, `competition_limit`, `competition_closed`, `competition_full`, `late_join_closed`, `participant_excluded`, `already_called`, `copy_managed_elsewhere`, `already_reported`, `trade_feed_full` |
 | `RateLimitError` | 429 | `rate_limit_exceeded`, `rate_limited` (also the Trade Feed's 120 changes per hour; not retried), `too_many_open_verifications`, `callout_cooldown` |
 | `ServerError` | 5xx | `internal_error`, `service_unavailable` |
 | `APIConnectionError` | – | network failure, timeout |
@@ -313,20 +313,46 @@ Every platform-users method that takes a user accepts the `external_id` position
 
 ### Trading competitions
 
-Individual competitions between your platform users, at most 5 scheduled + running at a time per account. A competition starts at `starts_at` (or at once) once `min_participants` joined, then runs `duration_hours`. Metrics: `pnl_usd`, `pnl`, `volume_usd`, `volume`, `trades`, `win_rate`. Traders below `min_trades` / `min_volume_usd` are listed but not ranked. Rules can change at any time, also while running; every change is recorded (`changes`, `rules_version`).
+Individual competitions between your platform users, at most 5 scheduled + running at a time per account. A competition starts at `starts_at` (or at once) once `min_participants` joined, then runs `duration_hours`. Metrics: `pnl_usd`, `pnl`, `volume_usd`, `volume`, `trades`, `win_rate`. Traders below `min_trades` / `min_volume_usd` are listed but not ranked. A competition runs on one chain (`chain="solana"`), on several (`chains=["solana", "bnb"]`, trades are added up in USD) or on all (`chain="all"`); `pnl` and `volume` need one chain. Rules can change at any time, also while running; every change is recorded (`changes`, `rules_version`).
 
 | Method | Endpoint |
 |---|---|
-| `create_competition(name=, chain=, metric=, duration_hours=, ...)` | `POST /v1/competitions` |
+| `create_competition(name=, chain= \| chains=, metric=, duration_hours=, ...)` | `POST /v1/competitions` |
 | `competitions(status=, limit=, offset=)` / `iter_competitions()` | `GET /v1/competitions` |
 | `competition(id)` | `GET /v1/competitions/detail` |
 | `update_competition(id, note=, **fields)` | `POST /v1/competitions/update` |
 | `cancel_competition(id)` | `POST /v1/competitions/cancel` |
 | `join_competition(id, external_id)` / `leave_competition(id, external_id)` | `POST /v1/competitions/join`, `/leave` |
+| `exclude_competition_participant(id, external_id, reason=)` / `include_competition_participant(id, external_id)` | `POST /v1/competitions/exclude`, `/include` |
+| `preview_competition_prizes(prize_pool, traders=)` | `POST /v1/competitions/prizes/preview` |
 | `competition_participants(id, limit=, offset=)` / `iter_competition_participants(id)` | `GET /v1/competitions/participants` |
-| `competition_standings(id, limit=, offset=)` / `iter_competition_standings(id)` | `GET /v1/competitions/standings` |
+| `competition_standings(id, only=, limit=, offset=)` / `iter_competition_standings(id)` | `GET /v1/competitions/standings` |
 
 The competition routes page by `offset`; the `iter_*` helpers walk them until `pagination.total`.
+
+**Requirements and prizes.** `qualification` is what a trader needs to receive a prize: `min_volume_usd`, `min_tokens`, `min_trading_days`, `min_trades`, and `min_trade_usd` for the size a trade needs to count. `prize_pool` is the pool and how it is split. Every standings entry then says whether the trader is `qualified` and what they get as things stand (`payout`). CabalSpy ID computes the prizes, it does not pay them out.
+
+```python
+pool = {
+    "amount": 10000, "currency": "USDC",
+    "winners": {"percent": 20, "min": 3},          # or {"places": 50}, or {"steps": [...]}
+    "split": [
+        {"from": 1, "percent": 30},
+        {"from": 2, "percent": 20},
+        {"from": 3, "to": None, "percent": 50},    # everybody else who wins
+    ],
+}
+for p in csid.preview_competition_prizes(pool, traders=[50, 500])["previews"]:
+    print(p["traders"], p["winners"], p["places"])
+
+comp = csid.create_competition(name="Multichain cup", chains=["solana", "bnb", "elysium"],
+                               metric="pnl_usd", duration_hours=168, prize_pool=pool,
+                               qualification={"min_volume_usd": 1000, "min_trading_days": 3})
+for s in csid.iter_competition_standings(comp["id"], only="winners"):
+    print(s["external_id"], s["payout"])
+```
+
+**Fair play.** `flags` in the standings are signs of linked accounts or wash trading. They never change the ranking; you decide: `csid.exclude_competition_participant(comp["id"], "user_42", reason="Same person as user_7")` takes a participant out, also after the end, and everybody below moves up.
 
 **One person, one CabalSpy ID.** You may create an account for your user, but the person owns it: when they connect X or Telegram, or verify a wallet, that their own CabalSpy ID already holds, your link moves there (`platform_user.merged` with the new `csid_id`; your `external_id` stays), and once they sign in themselves they manage profile, X and Telegram (`platform_user.self_managed`, `self_managed: True`). Wallets you report stay yours: other platforms do not see them.
 
@@ -669,7 +695,7 @@ The server sends a heartbeat every 30 seconds. The client reconnects with expone
 
 ## Webhooks
 
-Deliveries follow the [Standard Webhooks](https://www.standardwebhooks.com) spec (`webhook-id`, `webhook-timestamp`, `webhook-signature`, secret `whsec_...`) and are retried for about 2 days. Events: `wallet.verified`, `wallet.removed`, `profile.updated`, `kol.granted`, `consent.revoked`, `thesis.created`, `thesis.reply`, `thesis.reaction` — only for users within the plan's limit. White-label adds `platform_user.created`, `platform_user.merged`, `platform_user.self_managed`, `platform_user.x_connected`, `platform_user.telegram_linked`, `wallet.added`, `verification.expired` and the instance-level `competition.started`, `competition.updated`, `competition.standings`, `competition.ended` (these carry `competition_id` instead of `sub`). Callouts add `callout.created`, `callout.milestone`, `callout.scored`, `callout.final` (`data.callout`; `CALLOUT_WEBHOOK_EVENTS`). Copy trading adds `copy_trade.instruction` (one per user and copied trade; `data` is the instruction plus `external_id`; `COPY_TRADING_WEBHOOK_EVENTS`). The Trade Feed adds `trade_feed.trade` and `trade_feed.thesis` (one per trade or thesis, not per user; `data` is the feed item plus `recipients` and `recipients_external`; `TradeFeedTradeEvent` / `TradeFeedThesisEvent`; `TRADE_FEED_WEBHOOK_EVENTS`).
+Deliveries follow the [Standard Webhooks](https://www.standardwebhooks.com) spec (`webhook-id`, `webhook-timestamp`, `webhook-signature`, secret `whsec_...`) and are retried for about 2 days. Events: `wallet.verified`, `wallet.removed`, `profile.updated`, `kol.granted`, `kol.rejected`, `consent.revoked`, `thesis.created`, `thesis.reply`, `thesis.reaction` — only for users within the plan's limit. White-label adds `platform_user.created`, `platform_user.merged`, `platform_user.self_managed`, `platform_user.x_connected`, `platform_user.telegram_linked`, `wallet.added`, `verification.expired` and the instance-level `competition.started`, `competition.updated`, `competition.standings`, `competition.ended` (these carry `competition_id` instead of `sub`). Callouts add `callout.created`, `callout.milestone`, `callout.scored`, `callout.final` (`data.callout`; `CALLOUT_WEBHOOK_EVENTS`). Copy trading adds `copy_trade.instruction` (one per user and copied trade; `data` is the instruction plus `external_id`; `COPY_TRADING_WEBHOOK_EVENTS`). The Trade Feed adds `trade_feed.trade` and `trade_feed.thesis` (one per trade or thesis, not per user; `data` is the feed item plus `recipients` and `recipients_external`; `TradeFeedTradeEvent` / `TradeFeedThesisEvent`; `TRADE_FEED_WEBHOOK_EVENTS`).
 
 ```python
 from cabalspy_id import verify_webhook
@@ -723,7 +749,7 @@ Per month and registrable domain. Everyone can always sign in; above the limit t
 | Free | $0 | 50 | 1 req/s | |
 | Starter | $49 | 200 | 5 req/s | |
 | Pro | $149 | 500 | 10 req/s | + live stream |
-| Business | $499 | 1,000 | 25 req/s | |
+| Business | $499 | 1,000 | 25 req/s | + live stream |
 | Enterprise | custom | unlimited | custom + SLA | `scope=global` |
 
 Yearly billing is 20% off. Card or crypto at [apidashboard.cabalspy.xyz/billing/csid](https://apidashboard.cabalspy.xyz/billing/csid).
@@ -736,7 +762,7 @@ Yearly billing is 20% off. Card or crypto at [apidashboard.cabalspy.xyz/billing/
 
 - [CabalSpy ID](https://id.cabalspy.xyz) · [leaderboard](https://id.cabalspy.xyz/leaderboard) · [API dashboard](https://apidashboard.cabalspy.xyz)
 - CabalSpy ID SDKs: [TypeScript](https://www.npmjs.com/package/cabalspy-id) · [Python](https://pypi.org/project/cabalspy-id/)
-- CabalSpy API SDKs (KOL and smart money wallet tracking): [TypeScript](https://www.npmjs.com/package/cabalspy) · [Python](https://pypi.org/project/cabalspy/) · [Rust](https://crates.io/crates/cabalspy)
+- CabalSpy API SDKs (KOL, smart money and token deployer tracking): [TypeScript](https://www.npmjs.com/package/cabalspy) · [Python](https://pypi.org/project/cabalspy/) · [Rust](https://crates.io/crates/cabalspy)
 - [SDK overview](https://www.cabalspy.xyz/sdks/) · [MCP server](https://www.cabalspy.xyz/mcp/) · [CabalSpy Terminal](https://app.cabalspy.xyz/)
 
 ## License
